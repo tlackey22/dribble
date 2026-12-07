@@ -1,0 +1,486 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#000000">
+<title>Ball Tracker</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚽</text></svg>">
+<style>
+  :root { --accent: #e8f52a; --bg: rgba(0,0,0,.55); }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: #000; color: #fff; overflow: hidden;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; touch-action: manipulation; }
+  #video, #overlay { position: fixed; inset: 0; width: 100vw; height: 100vh; }
+  #video { object-fit: contain; }
+  #overlay { pointer-events: none; }
+  body.calibrating #overlay { pointer-events: auto; cursor: crosshair; }
+
+  #hud { position: fixed; top: 0; left: 0; right: 0; display: flex; align-items: flex-start; justify-content: space-between;
+    padding: max(10px, env(safe-area-inset-top)) 14px 10px; pointer-events: none; gap: 10px; }
+  .panel { background: var(--bg); border-radius: 14px; padding: 8px 14px; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+  #count { font-size: 64px; font-weight: 800; line-height: 1; color: var(--accent); font-variant-numeric: tabular-nums; }
+  #countLabel { font-size: 12px; text-transform: uppercase; letter-spacing: .1em; opacity: .8; }
+  .stats { display: flex; gap: 18px; font-variant-numeric: tabular-nums; }
+  .stat b { display: block; font-size: 24px; }
+  .stat span { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; opacity: .75; }
+  #status { font-size: 12px; margin-top: 4px; opacity: .85; }
+  #status.ok::before { content: "● "; color: #3ddc84; }
+  #status.lost::before { content: "● "; color: #ff5252; }
+
+  #controls { position: fixed; bottom: 0; left: 0; right: 0; display: flex; gap: 8px; justify-content: center; flex-wrap: wrap;
+    padding: 10px 10px max(12px, env(safe-area-inset-bottom)); }
+  button { background: var(--bg); color: #fff; border: 1px solid rgba(255,255,255,.25); border-radius: 12px; padding: 12px 16px;
+    font-size: 15px; font-weight: 600; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+  button.on { background: var(--accent); color: #000; border-color: var(--accent); }
+  button.primary { background: var(--accent); color: #000; border: 0; font-size: 20px; padding: 16px 34px; }
+
+  #settings { position: fixed; right: 12px; bottom: 80px; width: min(340px, calc(100vw - 24px)); display: none; max-height: calc(100vh - 200px); overflow: auto; }
+  #settings.show { display: block; }
+  #settings label { display: block; font-size: 13px; margin: 10px 0 2px; }
+  #settings label output { float: right; font-variant-numeric: tabular-nums; opacity: .85; }
+  #settings input[type=range] { width: 100%; }
+  #settings .hint { font-size: 11px; opacity: .7; margin-top: 8px; }
+  #graph { width: 100%; height: 70px; background: rgba(255,255,255,.06); border-radius: 8px; margin-top: 8px; display: block; }
+
+  #banner { position: fixed; top: 50%; left: 50%; transform: translate(-50%,-50%); text-align: center; display: none; pointer-events: none; font-size: 18px; }
+  body.calibrating #banner { display: block; }
+
+  #start { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px;
+    background: radial-gradient(circle at 50% 40%, #222 0, #000 70%); text-align: center; padding: 24px; z-index: 10; }
+  #start h1 { margin: 0; font-size: 34px; }
+  #start p { margin: 0; max-width: 460px; opacity: .8; line-height: 1.45; }
+  #err { color: #ff7b7b; max-width: 460px; }
+</style>
+</head>
+<body>
+<video id="video" playsinline muted autoplay></video>
+<canvas id="overlay"></canvas>
+
+<div id="hud">
+  <div class="panel">
+    <div id="count">0</div>
+    <div id="countLabel">touches</div>
+    <div id="status" class="lost">searching</div>
+  </div>
+  <div class="panel stats">
+    <div class="stat"><b id="rate">0</b><span>touches/min</span></div>
+    <div class="stat"><b id="timer">0:00</b><span>time</span></div>
+    <div class="stat"><b id="fps">–</b><span>fps</span></div>
+    <div class="stat"><b id="ms">–</b><span>ms/frame</span></div>
+  </div>
+</div>
+
+<div id="banner" class="panel">Tap the ball to sample its color</div>
+
+<div id="controls">
+  <button id="btnReset">Reset</button>
+  <button id="btnCal">Calibrate</button>
+  <button id="btnDebug">Debug</button>
+  <button id="btnSound" class="on">Sound</button>
+  <button id="btnFlip">Flip cam</button>
+  <button id="btnSettings">Settings</button>
+</div>
+
+<div id="settings" class="panel">
+  <label>Touch sensitivity threshold <output id="o_thresh"></output></label>
+  <input id="s_thresh" type="range" min="1.5" max="20" step="0.5">
+  <label>Min time between touches (ms) <output id="o_refractory"></output></label>
+  <input id="s_refractory" type="range" min="60" max="400" step="10">
+  <label>Hue center <output id="o_hueC"></output></label>
+  <input id="s_hueC" type="range" min="20" max="100" step="1">
+  <label>Hue tolerance <output id="o_hueTol"></output></label>
+  <input id="s_hueTol" type="range" min="4" max="40" step="1">
+  <label>Min saturation <output id="o_sMin"></output></label>
+  <input id="s_sMin" type="range" min="0.1" max="0.9" step="0.01">
+  <label>Min brightness <output id="o_vMin"></output></label>
+  <input id="s_vMin" type="range" min="0.1" max="0.9" step="0.01">
+  <label>Processing width (px) <output id="o_procW"></output></label>
+  <input id="s_procW" type="range" min="160" max="480" step="32">
+  <canvas id="graph"></canvas>
+  <div class="hint">Graph: velocity change (white) vs. threshold (yellow). Each spike above the line counts as a touch. If you get false touches, raise the threshold; if it misses touches, lower it.</div>
+  <button id="btnDefaults" style="margin-top:10px;width:100%">Restore defaults</button>
+</div>
+
+<div id="start">
+  <h1>⚽ Ball Tracker</h1>
+  <p>Put the device on a stand and point the back camera at the ground where you'll be dribbling, with your feet and the ball in view. Good lighting helps a lot.</p>
+  <button id="btnStart" class="primary">Start camera</button>
+  <div id="err"></div>
+</div>
+
+<script>
+(() => {
+'use strict';
+
+// ---------- settings ----------
+const DEFAULTS = { thresh: 5, refractory: 150, hueC: 62, hueTol: 20, sMin: 0.45, vMin: 0.35, procW: 320 };
+const S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('bt.settings') || '{}'));
+const save = () => localStorage.setItem('bt.settings', JSON.stringify(S));
+
+const $ = id => document.getElementById(id);
+const video = $('video'), overlay = $('overlay'), octx = overlay.getContext('2d');
+const graph = $('graph'), gctx = graph.getContext('2d');
+const params = new URLSearchParams(location.search);
+const DEMO = params.has('demo');
+
+// ---------- state ----------
+let facing = 'environment', stream = null, running = false;
+let PW = 0, PH = 0, N = 0;
+const proc = document.createElement('canvas');
+const pctx = proc.getContext('2d', { willReadFrequently: true });
+let mask, labels, stack, maskImg, lastImg;
+const maskCanvas = document.createElement('canvas'), mctx = maskCanvas.getContext('2d');
+
+let samples = [];              // {t, x, y} in processing coords
+let rS = 0;                    // smoothed ball radius (proc px)
+let lastSeen = -1e9, lastTouch = -1e9;
+let touches = [], sessionStart = 0;
+let effects = [];              // touch ring animations
+const dvHist = new Float32Array(200); let dvIdx = 0;
+let debug = false, sound = true, calibrating = false;
+let frames = 0, fpsT = 0, msAvg = 0;
+let audio = null;
+
+// ---------- camera ----------
+async function startCamera() {
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  if (DEMO) { stream = makeDemoStream(); }
+  else {
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error('Camera not available. This page must be opened over HTTPS.');
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 } }
+    });
+  }
+  video.srcObject = stream;
+  await video.play();
+}
+
+function setupBuffers() {
+  const vw = video.videoWidth, vh = video.videoHeight;
+  if (!vw || !vh) return false;
+  PW = S.procW; PH = Math.round(PW * vh / vw); N = PW * PH;
+  proc.width = maskCanvas.width = PW; proc.height = maskCanvas.height = PH;
+  mask = new Uint8Array(N); labels = new Int32Array(N); stack = new Int32Array(N);
+  maskImg = mctx.createImageData(PW, PH);
+  samples = []; rS = 0;
+  return true;
+}
+
+// ---------- detection ----------
+function detect() {
+  pctx.drawImage(video, 0, 0, PW, PH);
+  const img = pctx.getImageData(0, 0, PW, PH); lastImg = img;
+  const d = img.data;
+  const vMin = S.vMin * 255, sMin = S.sMin, hueC = S.hueC, hueTol = S.hueTol;
+
+  // 1) colour mask in HSV
+  for (let i = 0, j = 0; i < N; i++, j += 4) {
+    const r = d[j], g = d[j + 1], b = d[j + 2];
+    let mx = r > g ? r : g; if (b > mx) mx = b;
+    let m = 0;
+    if (mx >= vMin) {
+      let mn = r < g ? r : g; if (b < mn) mn = b;
+      const c = mx - mn;
+      if (c > 0 && c >= sMin * mx) {
+        let h = mx === r ? ((g - b) / c) : mx === g ? (b - r) / c + 2 : (r - g) / c + 4;
+        h *= 60; if (h < 0) h += 360;
+        let dh = h - hueC; if (dh < 0) dh = -dh; if (dh > 180) dh = 360 - dh;
+        if (dh <= hueTol) m = 1;
+      }
+    }
+    mask[i] = m;
+  }
+
+  // 2) connected components (4-neighbour flood fill)
+  labels.fill(0);
+  const blobs = []; let nl = 0;
+  const minArea = Math.max(6, (PW * PH) / 8000);
+  for (let i = 0; i < N; i++) {
+    if (!mask[i] || labels[i]) continue;
+    nl++; let sp = 0; stack[sp++] = i; labels[i] = nl;
+    let area = 0, sx = 0, sy = 0, x0 = PW, x1 = 0, y0 = PH, y1 = 0;
+    while (sp) {
+      const k = stack[--sp], y = (k / PW) | 0, x = k - y * PW;
+      area++; sx += x; sy += y;
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+      let n;
+      if (x > 0 && mask[n = k - 1] && !labels[n]) { labels[n] = nl; stack[sp++] = n; }
+      if (x < PW - 1 && mask[n = k + 1] && !labels[n]) { labels[n] = nl; stack[sp++] = n; }
+      if (y > 0 && mask[n = k - PW] && !labels[n]) { labels[n] = nl; stack[sp++] = n; }
+      if (y < PH - 1 && mask[n = k + PW] && !labels[n]) { labels[n] = nl; stack[sp++] = n; }
+    }
+    if (area >= minArea) blobs.push({ area, cx: sx / area, cy: sy / area, x0, x1, y0, y1, label: nl });
+  }
+
+  // 3) pick the most ball-like blob, preferring one near the last position
+  const now = performance.now();
+  const tracking = now - lastSeen < 300 && samples.length;
+  const last = samples[samples.length - 1];
+  let best = null, bestScore = -1;
+  for (const b of blobs) {
+    const bw = b.x1 - b.x0 + 1, bh = b.y1 - b.y0 + 1;
+    const fill = b.area / (bw * bh), ar = bw / bh;
+    if (fill < 0.35 || ar < 0.4 || ar > 2.5) continue;   // not round-ish
+    let score = b.area;
+    if (tracking) {
+      const dist = Math.hypot(b.cx - last.x, b.cy - last.y);
+      score = b.area / (1 + (dist / (Math.max(rS, 3) * 6)) ** 2);
+    }
+    if (score > bestScore) { bestScore = score; best = b; }
+  }
+  return { best, blobs, now };
+}
+
+// ---------- touch detection ----------
+function velocity(a, b) {
+  const dt = (samples[b].t - samples[a].t) / 1000;
+  return [(samples[b].x - samples[a].x) / dt, (samples[b].y - samples[a].y) / dt];
+}
+
+function detectTouch(t) {
+  const n = samples.length;
+  let dv = 0;
+  if (n >= 7) {
+    let continuous = true;
+    for (let i = n - 7; i < n - 1; i++) if (samples[i + 1].t - samples[i].t > 120) { continuous = false; break; }
+    if (continuous) {
+      const v1 = velocity(n - 3, n - 1), v0 = velocity(n - 7, n - 5);
+      dv = Math.hypot(v1[0] - v0[0], v1[1] - v0[1]) / Math.max(rS, 2); // ball radii per second
+      if (dv > S.thresh && t - lastTouch > S.refractory) {
+        lastTouch = t;
+        registerTouch(samples[n - 1]);
+      }
+    }
+  }
+  dvHist[dvIdx] = dv; dvIdx = (dvIdx + 1) % dvHist.length;
+}
+
+function registerTouch(p) {
+  const t = performance.now();
+  if (!touches.length) sessionStart = t;
+  touches.push(t);
+  effects.push({ x: p.x, y: p.y, t });
+  $('count').textContent = touches.length;
+  if (sound) beep();
+}
+
+function beep() {
+  if (!audio) return;
+  const o = audio.createOscillator(), g = audio.createGain();
+  o.frequency.value = 880; g.gain.setValueAtTime(0.25, audio.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + 0.06);
+  o.connect(g).connect(audio.destination); o.start(); o.stop(audio.currentTime + 0.07);
+}
+
+// ---------- main loop ----------
+function loop() {
+  if (!running) return;
+  if (video.readyState >= 2) {
+    if (video.videoWidth && (PW !== S.procW || PH !== Math.round(S.procW * video.videoHeight / video.videoWidth))) setupBuffers();
+    if (N) {
+      const t0 = performance.now();
+      const { best, now } = detect();
+      if (best) {
+        const r = Math.sqrt(best.area / Math.PI);
+        rS = rS ? rS * 0.85 + r * 0.15 : r;
+        if (now - lastSeen > 150) samples = [];      // track was broken: start fresh
+        samples.push({ t: now, x: best.cx, y: best.cy });
+        if (samples.length > 40) samples.shift();
+        lastSeen = now;
+        detectTouch(now);
+      } else {
+        dvHist[dvIdx] = 0; dvIdx = (dvIdx + 1) % dvHist.length;
+      }
+      const dt = performance.now() - t0;
+      msAvg = msAvg ? msAvg * 0.9 + dt * 0.1 : dt;
+      render(best, now);
+      frames++;
+    }
+  }
+  schedule();
+}
+
+function schedule() {
+  if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(loop);
+  else requestAnimationFrame(loop);
+}
+
+// ---------- rendering ----------
+function displayRect() {
+  const W = innerWidth, H = innerHeight, vw = video.videoWidth, vh = video.videoHeight;
+  const s = Math.min(W / vw, H / vh), dw = vw * s, dh = vh * s;
+  return { ox: (W - dw) / 2, oy: (H - dh) / 2, dw, dh, k: dw / PW };
+}
+
+function render(best, now) {
+  const dpr = devicePixelRatio || 1;
+  const W = innerWidth, H = innerHeight;
+  if (overlay.width !== Math.round(W * dpr) || overlay.height !== Math.round(H * dpr)) {
+    overlay.width = Math.round(W * dpr); overlay.height = Math.round(H * dpr);
+  }
+  octx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  octx.clearRect(0, 0, W, H);
+  const R = displayRect();
+  const X = x => R.ox + x * R.k, Y = y => R.oy + y * R.k;
+
+  if (debug) {
+    const md = maskImg.data;
+    for (let i = 0, j = 0; i < N; i++, j += 4) {
+      if (mask[i]) { md[j] = 255; md[j + 1] = 0; md[j + 2] = 255; md[j + 3] = 170; } else md[j + 3] = 0;
+    }
+    mctx.putImageData(maskImg, 0, 0);
+    octx.imageSmoothingEnabled = false;
+    octx.drawImage(maskCanvas, R.ox, R.oy, R.dw, R.dh);
+  }
+
+  // trail
+  const recent = samples.filter(s => now - s.t < 600);
+  if (recent.length > 1) {
+    octx.lineWidth = 3; octx.lineCap = 'round';
+    for (let i = 1; i < recent.length; i++) {
+      octx.strokeStyle = `rgba(232,245,42,${i / recent.length})`;
+      octx.beginPath(); octx.moveTo(X(recent[i - 1].x), Y(recent[i - 1].y)); octx.lineTo(X(recent[i].x), Y(recent[i].y)); octx.stroke();
+    }
+  }
+
+  // ball marker
+  if (best) {
+    octx.strokeStyle = '#3ddc84'; octx.lineWidth = 3;
+    octx.beginPath(); octx.arc(X(best.cx), Y(best.cy), Math.max(8, rS * R.k * 1.15), 0, Math.PI * 2); octx.stroke();
+  }
+
+  // touch rings
+  effects = effects.filter(e => now - e.t < 450);
+  for (const e of effects) {
+    const p = (now - e.t) / 450;
+    octx.strokeStyle = `rgba(255,255,255,${1 - p})`; octx.lineWidth = 5;
+    octx.beginPath(); octx.arc(X(e.x), Y(e.y), Math.max(10, rS * R.k) * (1.3 + p * 1.6), 0, Math.PI * 2); octx.stroke();
+  }
+
+  const st = $('status');
+  const ok = now - lastSeen < 200;
+  st.className = ok ? 'ok' : 'lost'; st.textContent = ok ? 'tracking' : 'searching';
+
+  if ($('settings').classList.contains('show')) drawGraph();
+}
+
+function drawGraph() {
+  const w = graph.clientWidth, h = graph.clientHeight, dpr = devicePixelRatio || 1;
+  if (graph.width !== w * dpr) { graph.width = w * dpr; graph.height = h * dpr; }
+  gctx.setTransform(dpr, 0, 0, dpr, 0, 0); gctx.clearRect(0, 0, w, h);
+  const max = Math.max(S.thresh * 2.5, 10), n = dvHist.length;
+  gctx.strokeStyle = '#fff'; gctx.lineWidth = 1.5; gctx.beginPath();
+  for (let i = 0; i < n; i++) {
+    const v = dvHist[(dvIdx + i) % n], x = i / (n - 1) * w, y = h - Math.min(v / max, 1) * h;
+    i ? gctx.lineTo(x, y) : gctx.moveTo(x, y);
+  }
+  gctx.stroke();
+  const ty = h - S.thresh / max * h;
+  gctx.strokeStyle = '#e8f52a'; gctx.setLineDash([4, 4]); gctx.beginPath(); gctx.moveTo(0, ty); gctx.lineTo(w, ty); gctx.stroke(); gctx.setLineDash([]);
+}
+
+// HUD stats, 4x per second
+setInterval(() => {
+  const now = performance.now();
+  const recent = touches.filter(t => now - t < 10000).length;
+  $('rate').textContent = Math.round(recent * 6);
+  const secs = touches.length ? Math.floor((now - sessionStart) / 1000) : 0;
+  $('timer').textContent = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
+  if (fpsT) $('fps').textContent = Math.round(frames * 1000 / (now - fpsT));
+  frames = 0; fpsT = now;
+  $('ms').textContent = msAvg ? msAvg.toFixed(1) : '–';
+}, 250);
+
+// ---------- calibration ----------
+overlay.addEventListener('pointerdown', e => {
+  if (!calibrating || !lastImg) return;
+  const R = displayRect();
+  const px = Math.round((e.clientX - R.ox) / R.k), py = Math.round((e.clientY - R.oy) / R.k);
+  const hs = [], ss = [], vs = [];
+  const rad = Math.max(2, Math.round(PW / 100));
+  for (let y = py - rad; y <= py + rad; y++) for (let x = px - rad; x <= px + rad; x++) {
+    if (x < 0 || y < 0 || x >= PW || y >= PH) continue;
+    const j = (y * PW + x) * 4, r = lastImg.data[j], g = lastImg.data[j + 1], b = lastImg.data[j + 2];
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), c = mx - mn;
+    if (!mx || !c) continue;
+    let h = mx === r ? ((g - b) / c) : mx === g ? (b - r) / c + 2 : (r - g) / c + 4; h *= 60; if (h < 0) h += 360;
+    hs.push(h); ss.push(c / mx); vs.push(mx / 255);
+  }
+  if (hs.length < 3) return;
+  const med = a => a.sort((p, q) => p - q)[a.length >> 1];
+  S.hueC = Math.round(med(hs)); S.hueTol = 16;
+  S.sMin = +Math.max(0.2, med(ss) * 0.55).toFixed(2);
+  S.vMin = +Math.max(0.15, med(vs) * 0.45).toFixed(2);
+  save(); syncSliders();
+  setCalibrating(false);
+  samples = [];
+});
+
+function setCalibrating(on) {
+  calibrating = on; document.body.classList.toggle('calibrating', on); $('btnCal').classList.toggle('on', on);
+}
+
+// ---------- settings UI ----------
+const SLIDERS = ['thresh', 'refractory', 'hueC', 'hueTol', 'sMin', 'vMin', 'procW'];
+function syncSliders() {
+  for (const k of SLIDERS) { $('s_' + k).value = S[k]; $('o_' + k).textContent = S[k]; }
+}
+for (const k of SLIDERS) {
+  $('s_' + k).addEventListener('input', e => { S[k] = +e.target.value; $('o_' + k).textContent = S[k]; save(); });
+}
+syncSliders();
+
+$('btnDefaults').onclick = () => { Object.assign(S, DEFAULTS); save(); syncSliders(); };
+$('btnSettings').onclick = e => { $('settings').classList.toggle('show'); e.target.classList.toggle('on'); };
+$('btnDebug').onclick = e => { debug = !debug; e.target.classList.toggle('on', debug); };
+$('btnSound').onclick = e => { sound = !sound; e.target.classList.toggle('on', sound); };
+$('btnCal').onclick = () => setCalibrating(!calibrating);
+$('btnReset').onclick = () => { touches = []; effects = []; $('count').textContent = 0; sessionStart = 0; };
+$('btnFlip').onclick = async () => {
+  facing = facing === 'environment' ? 'user' : 'environment';
+  try { await startCamera(); } catch (err) { alertErr(err); }
+};
+
+function alertErr(err) { $('start').style.display = 'flex'; $('err').textContent = err.message || String(err); }
+
+$('btnStart').onclick = async () => {
+  try {
+    audio = new (window.AudioContext || window.webkitAudioContext)();
+    await startCamera();
+    $('start').style.display = 'none';
+    try { await navigator.wakeLock?.request('screen'); } catch (_) {}
+    if (!running) { running = true; schedule(); }
+  } catch (err) { alertErr(err); }
+};
+
+// ---------- demo mode (?demo): synthetic ball, for testing without a camera ----------
+function makeDemoStream() {
+  const c = document.createElement('canvas'); c.width = 640; c.height = 480;
+  const x = c.getContext('2d');
+  let bx = 220, by = 330, vx = 320, vy = 0, last = performance.now();
+  window.__demoTouches = 0;
+  setInterval(() => {
+    const now = performance.now(), dt = Math.min((now - last) / 1000, 0.05); last = now;
+    bx += vx * dt; by += vy * dt;
+    if (bx > 440) { bx = 440; vx = -Math.abs(vx); vy = (Math.random() - 0.5) * 120; window.__demoTouches++; }
+    if (bx < 200) { bx = 200; vx = Math.abs(vx); vy = (Math.random() - 0.5) * 120; window.__demoTouches++; }
+    by = Math.max(280, Math.min(380, by));
+    x.fillStyle = '#2f6b2f'; x.fillRect(0, 0, 640, 480);
+    x.fillStyle = '#2a612a'; for (let i = 0; i < 640; i += 80) x.fillRect(i, 0, 40, 480);
+    x.fillStyle = '#ddd'; x.fillRect(150, 390, 70, 30); x.fillRect(420, 390, 70, 30); // "shoes"
+    x.fillStyle = '#e4ef1c'; x.beginPath(); x.moveTo(40, 80); x.lineTo(52, 50); x.lineTo(64, 80); x.fill(); // small cone (distractor)
+    const g = x.createRadialGradient(bx - 8, by - 8, 4, bx, by, 28);
+    g.addColorStop(0, '#f6ff5a'); g.addColorStop(1, '#c8d400');
+    x.fillStyle = g; x.beginPath(); x.arc(bx, by, 28, 0, Math.PI * 2); x.fill();
+  }, 1000 / 60);
+  return c.captureStream(60);
+}
+window.__bt = { get touches() { return touches.length; }, S };
+})();
+</script>
+</body>
+</html>
