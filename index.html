@@ -23,12 +23,14 @@
   .panel { background: var(--bg); border-radius: 14px; padding: 8px 14px; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
   #count { font-size: 64px; font-weight: 800; line-height: 1; color: var(--accent); font-variant-numeric: tabular-nums; }
   #countLabel { font-size: 12px; text-transform: uppercase; letter-spacing: .1em; opacity: .8; }
-  .stats { display: flex; gap: 18px; font-variant-numeric: tabular-nums; }
-  .stat b { display: block; font-size: 24px; }
-  .stat span { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; opacity: .75; }
   #status { font-size: 12px; margin-top: 4px; opacity: .85; }
   #status.ok::before { content: "● "; color: #3ddc84; }
   #status.lost::before { content: "● "; color: #ff5252; }
+  .stats { display: flex; gap: 18px; font-variant-numeric: tabular-nums; }
+  .stat b { display: block; font-size: 24px; }
+  .stat span { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; opacity: .75; }
+  #recDot { display: none; color: #ff4040; font-weight: 700; font-size: 14px; margin-top: 4px; }
+  body.recording #recDot { display: block; }
 
   #controls { position: fixed; bottom: 0; left: 0; right: 0; display: flex; gap: 8px; justify-content: center; flex-wrap: wrap;
     padding: 10px 10px max(12px, env(safe-area-inset-bottom)); }
@@ -36,17 +38,30 @@
     font-size: 15px; font-weight: 600; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
   button.on { background: var(--accent); color: #000; border-color: var(--accent); }
   button.primary { background: var(--accent); color: #000; border: 0; font-size: 20px; padding: 16px 34px; }
+  #btnRec.on { background: #ff4040; border-color: #ff4040; color: #fff; }
 
-  #settings { position: fixed; right: 12px; bottom: 80px; width: min(340px, calc(100vw - 24px)); display: none; max-height: calc(100vh - 200px); overflow: auto; }
+  #settings { position: fixed; right: 12px; bottom: 80px; width: min(360px, calc(100vw - 24px)); display: none; max-height: calc(100vh - 190px); overflow: auto; }
   #settings.show { display: block; }
+  #settings h4 { margin: 12px 0 2px; font-size: 12px; text-transform: uppercase; letter-spacing: .08em; opacity: .7; }
   #settings label { display: block; font-size: 13px; margin: 10px 0 2px; }
   #settings label output { float: right; font-variant-numeric: tabular-nums; opacity: .85; }
   #settings input[type=range] { width: 100%; }
-  #settings .hint { font-size: 11px; opacity: .7; margin-top: 8px; }
-  #graph { width: 100%; height: 70px; background: rgba(255,255,255,.06); border-radius: 8px; margin-top: 8px; display: block; }
+  #settings .chk { display: flex; gap: 8px; align-items: center; }
+  #settings select { width: 100%; padding: 8px; border-radius: 8px; font-size: 14px; }
+  .hint { font-size: 11px; opacity: .7; margin-top: 6px; line-height: 1.4; }
+  .row { display: flex; gap: 8px; margin-top: 10px; }
+  .row button { flex: 1; padding: 10px 8px; font-size: 14px; }
+  #graph { width: 100%; height: 80px; background: rgba(255,255,255,.06); border-radius: 8px; margin-top: 8px; display: block; }
 
   #banner { position: fixed; top: 50%; left: 50%; transform: translate(-50%,-50%); text-align: center; display: none; pointer-events: none; font-size: 18px; }
   body.calibrating #banner { display: block; }
+
+  .modal { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(0,0,0,.6); z-index: 20; padding: 20px; }
+  .modal.show { display: flex; }
+  .modal .panel { width: min(440px, 100%); padding: 18px; background: #1b1b1b; }
+  .modal h3 { margin: 0 0 8px; }
+  .modal input[type=number], .modal textarea { width: 100%; font-size: 16px; padding: 10px; border-radius: 8px; border: 1px solid #444; background: #111; color: #fff; margin-top: 4px; }
+  .modal label { display: block; margin-top: 12px; font-size: 14px; }
 
   #start { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px;
     background: radial-gradient(circle at 50% 40%, #222 0, #000 70%); text-align: center; padding: 24px; z-index: 10; }
@@ -64,6 +79,7 @@
     <div id="count">0</div>
     <div id="countLabel">touches</div>
     <div id="status" class="lost">searching</div>
+    <div id="recDot">● REC <span id="recTime">0:00</span></div>
   </div>
   <div class="panel stats">
     <div class="stat"><b id="rate">0</b><span>touches/min</span></div>
@@ -77,45 +93,59 @@
 
 <div id="controls">
   <button id="btnReset">Reset</button>
+  <button id="btnRec">● Rec</button>
   <button id="btnCal">Calibrate</button>
   <button id="btnDebug">Debug</button>
   <button id="btnSound" class="on">Sound</button>
-  <button id="btnFlip">Flip cam</button>
   <button id="btnSettings">Settings</button>
 </div>
 
 <div id="settings" class="panel">
-  <label>Touch sensitivity threshold <output id="o_thresh"></output></label>
-  <input id="s_thresh" type="range" min="1.5" max="20" step="0.5">
-  <label>Min ball speed to count (radii/s) <output id="o_minSpeed"></output></label>
-  <input id="s_minSpeed" type="range" min="0.5" max="8" step="0.5">
-  <label>Min time between touches (ms) <output id="o_refractory"></output></label>
-  <input id="s_refractory" type="range" min="60" max="400" step="10">
-  <label>Hue center <output id="o_hueC"></output></label>
-  <input id="s_hueC" type="range" min="20" max="100" step="1">
-  <label>Hue tolerance <output id="o_hueTol"></output></label>
-  <input id="s_hueTol" type="range" min="4" max="40" step="1">
-  <label>Min saturation <output id="o_sMin"></output></label>
-  <input id="s_sMin" type="range" min="0.1" max="0.9" step="0.01">
-  <label>Min brightness <output id="o_vMin"></output></label>
-  <input id="s_vMin" type="range" min="0.1" max="0.9" step="0.01">
-  <label>Processing width (px) <output id="o_procW"></output></label>
-  <input id="s_procW" type="range" min="160" max="480" step="32">
+  <h4>Touch detection</h4>
+  <div id="sl_touch"></div>
+  <label class="chk"><input type="checkbox" id="c_startStop"> Count stops &amp; starts as touches</label>
+  <canvas id="graph"></canvas>
+  <div class="hint">Graph: ball speed (white) over the last 5 s; yellow lines are counted touches.<br>
+    Missing touches → lower "min movement" or "min direction change". Extra touches → raise them.</div>
+  <h4>Ball color</h4>
+  <div id="sl_color"></div>
+  <h4>Camera &amp; performance</h4>
+  <div id="sl_perf"></div>
   <label>Camera resolution</label>
-  <select id="camRes" style="width:100%;padding:8px;border-radius:8px;font-size:14px">
+  <select id="camRes">
     <option value="480">Low (640×480) – fastest</option>
     <option value="720">Medium (1280×720)</option>
     <option value="1080">High (1920×1080)</option>
   </select>
+  <label class="chk"><input type="checkbox" id="c_recAudio"> Record sound with videos</label>
   <div id="camInfo" class="hint"></div>
-  <canvas id="graph"></canvas>
-  <div class="hint">Graph: velocity change (white) vs. threshold (yellow). Each spike above the line counts as a touch. If you get false touches, raise the threshold; if it misses touches, lower it.</div>
-  <button id="btnDefaults" style="margin-top:10px;width:100%">Restore defaults</button>
+  <div class="row">
+    <button id="btnFlip">Flip camera</button>
+    <button id="btnOpen">Open video…</button>
+  </div>
+  <div class="row"><button id="btnDefaults">Restore defaults</button></div>
+  <input type="file" id="fileIn" accept="video/*" hidden>
+</div>
+
+<div id="summary" class="modal">
+  <div class="panel">
+    <h3>Session recorded</h3>
+    <div id="sumText"></div>
+    <label>How many touches did you <b>actually</b> do?
+      <input type="number" id="sumActual" inputmode="numeric" placeholder="e.g. 40"></label>
+    <label>What drill / anything notable?
+      <textarea id="sumNotes" rows="2" placeholder="e.g. tic-tocs, fast pace, tablet tilted down"></textarea></label>
+    <div class="row">
+      <button id="btnShare" class="on">Share / Save files</button>
+      <button id="btnSumClose">Close</button>
+    </div>
+    <div id="sumLinks" class="hint"></div>
+  </div>
 </div>
 
 <div id="start">
   <h1>⚽ Ball Tracker</h1>
-  <p>Put the device on a stand and point the back camera at the ground where you'll be dribbling, with your feet and the ball in view. Good lighting helps a lot.</p>
+  <p>Put the device on a stand and point the back camera at the ground where you'll be dribbling, with your feet and the ball in view. Tilting it down at the ground works best.</p>
   <button id="btnStart" class="primary">Start camera</button>
   <div id="err"></div>
 </div>
@@ -124,10 +154,30 @@
 (() => {
 'use strict';
 
-// ---------- settings ----------
-const DEFAULTS = { thresh: 6, minSpeed: 2.5, refractory: 150, hueC: 62, hueTol: 20, sMin: 0.45, vMin: 0.35, procW: 320, camRes: 480 };
-const S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('bt.settings.v2') || '{}'));
-const save = () => localStorage.setItem('bt.settings.v2', JSON.stringify(S));
+// ======================= settings =======================
+const DEFAULTS = {
+  minMove: 0.6, minAngle: 60, refractory: 90, startStop: true,
+  hueC: 62, hueTol: 20, sMin: 0.45, vMin: 0.35,
+  procW: 320, camRes: 480, recAudio: true,
+};
+const KEY = 'bt.settings.v3';
+const S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem(KEY) || '{}'));
+const save = () => localStorage.setItem(KEY, JSON.stringify(S));
+
+const SLIDERS = {
+  sl_touch: [
+    ['minMove', 'Min ball movement (ball radii)', 0.2, 2, 0.05],
+    ['minAngle', 'Min direction change (°)', 20, 150, 5],
+    ['refractory', 'Min time between touches (ms)', 40, 300, 10],
+  ],
+  sl_color: [
+    ['hueC', 'Hue center', 20, 100, 1],
+    ['hueTol', 'Hue tolerance', 4, 40, 1],
+    ['sMin', 'Min saturation', 0.1, 0.9, 0.01],
+    ['vMin', 'Min brightness', 0.1, 0.9, 0.01],
+  ],
+  sl_perf: [['procW', 'Processing width (px)', 160, 480, 32]],
+};
 
 const $ = id => document.getElementById(id);
 const video = $('video'), overlay = $('overlay'), octx = overlay.getContext('2d');
@@ -135,50 +185,85 @@ const graph = $('graph'), gctx = graph.getContext('2d');
 const params = new URLSearchParams(location.search);
 const DEMO = params.has('demo');
 
-// ---------- state ----------
+// ======================= state =======================
+let source = 'camera';      // camera | file | demo
 let facing = 'environment', stream = null, running = false;
 let PW = 0, PH = 0, N = 0;
 const proc = document.createElement('canvas');
 const pctx = proc.getContext('2d', { willReadFrequently: true });
 let mask, labels, stack, maskImg, lastImg;
 const maskCanvas = document.createElement('canvas'), mctx = maskCanvas.getContext('2d');
-
-let samples = [];              // {t, x, y} in processing coords
-let rS = 0;                    // smoothed ball radius (proc px)
-let lastSeen = -1e9, lastTouch = -1e9, armed = true;
-let touches = [], sessionStart = 0;
-let effects = [];              // touch ring animations
-const dvHist = new Float32Array(200); let dvIdx = 0;
 let debug = false, sound = true, calibrating = false;
-let frames = 0, fpsT = 0, msAvg = 0;
-let audio = null;
+let frames = 0, fpsT = 0, msAvg = 0, audio = null;
+let lastFrameT = -1, lastPresented = 0;
 
-// ---------- camera ----------
-async function startCamera() {
+// tracker: state 0 = lost, 1 = candidate (being confirmed), 2 = locked on the ball
+const T = { state: 0, x: 0, y: 0, vx: 0, vy: 0, r: 0, t: -1e9, lastSeen: -1e9, hits: 0 };
+let rRef = 0, rRefT = -1e9;    // learned ball radius (proc px), and when it was last confirmed
+
+// touch detector (path turning points)
+const D = { pts: [], S: null, F: null, still: false };
+let touches = [], lastTouchT = -1e9, sessionStartT = null, effects = [], speedHist = [];
+
+// session log (kept for every session; saved with recordings)
+let LOG = null;
+function newLog() {
+  LOG = { version: 3, created: new Date().toISOString(), ua: navigator.userAgent, source, settings: { ...S },
+          t0: source === 'file' ? 0 : null, frames: [], touches: [], cam: camSettings(),
+          frameCols: ['t_ms', 'state', 'x', 'y', 'r', 'blobs', 'proc_ms', 'skipped'], procW: PW, procH: PH };
+}
+
+// ======================= sources =======================
+function stopSource() {
   if (stream) stream.getTracks().forEach(t => t.stop());
-  if (DEMO) { stream = makeDemoStream(); }
+  stream = null;
+}
+
+async function startCamera() {
+  stopSource();
+  video.removeAttribute('src');
+  if (DEMO) { stream = makeDemoStream(); source = 'demo'; }
   else {
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('Camera not available. This page must be opened over HTTPS.');
     stream = await navigator.mediaDevices.getUserMedia({
-      audio: false,
-      video: { facingMode: { ideal: facing }, ...RES[S.camRes], frameRate: { ideal: 60 } }
+      audio: false, video: { facingMode: { ideal: facing }, ...RES[S.camRes], frameRate: { ideal: 60 } }
     });
+    source = 'camera';
   }
   video.srcObject = stream;
+  video.playbackRate = 1;
+  await video.play();
+  resetAll();
+  showCamInfo();
+}
+
+async function openVideo(url) {
+  stopSource();
+  video.srcObject = null;
+  source = 'file';
+  const loaded = new Promise((res, rej) => { video.onloadeddata = res; video.onerror = () => rej(new Error('Could not open that video')); });
+  video.src = url;
+  await loaded;
+  video.playbackRate = +params.get('rate') || 1;
+  resetAll();
   await video.play();
   showCamInfo();
 }
+
 const RES = {
   480: { width: { ideal: 640 }, height: { ideal: 480 } },
   720: { width: { ideal: 1280 }, height: { ideal: 720 } },
   1080: { width: { ideal: 1920 }, height: { ideal: 1080 } },
 };
+function camSettings() {
+  const st = stream?.getVideoTracks?.()[0]?.getSettings?.() || {};
+  return { width: st.width || video.videoWidth, height: st.height || video.videoHeight, frameRate: st.frameRate };
+}
 function showCamInfo() {
-  const tr = stream?.getVideoTracks?.()[0];
-  const st = tr?.getSettings?.() || {};
-  $('camInfo').textContent = `Camera: ${st.width || video.videoWidth}×${st.height || video.videoHeight}` +
-    (st.frameRate ? ` @ ${Math.round(st.frameRate)} fps max` : '') +
-    '. If fps is low but ms/frame is small, the camera is the limit (usually dim lighting).';
+  const c = camSettings();
+  $('camInfo').textContent = source === 'file' ? `Playing video file ${video.videoWidth}×${video.videoHeight}.` :
+    `Camera: ${c.width}×${c.height}` + (c.frameRate ? ` @ ${Math.round(c.frameRate)} fps max` : '') +
+    '. If fps is low but ms/frame is small, the camera itself is the limit.';
 }
 
 function setupBuffers() {
@@ -188,18 +273,18 @@ function setupBuffers() {
   proc.width = maskCanvas.width = PW; proc.height = maskCanvas.height = PH;
   mask = new Uint8Array(N); labels = new Int32Array(N); stack = new Int32Array(N);
   maskImg = mctx.createImageData(PW, PH);
-  samples = []; rS = 0;
+  T.state = 0; rRef = 0; resetDetector();
+  if (LOG) { LOG.procW = PW; LOG.procH = PH; }
   return true;
 }
 
-// ---------- detection ----------
-function detect() {
+// ======================= detection: colour blobs =======================
+function findBlobs() {
   pctx.drawImage(video, 0, 0, PW, PH);
   const img = pctx.getImageData(0, 0, PW, PH); lastImg = img;
   const d = img.data;
   const vMin = S.vMin * 255, sMin = S.sMin, hueC = S.hueC, hueTol = S.hueTol;
 
-  // 1) colour mask in HSV
   for (let i = 0, j = 0; i < N; i++, j += 4) {
     const r = d[j], g = d[j + 1], b = d[j + 2];
     let mx = r > g ? r : g; if (b > mx) mx = b;
@@ -217,10 +302,9 @@ function detect() {
     mask[i] = m;
   }
 
-  // 2) connected components (4-neighbour flood fill)
   labels.fill(0);
   const blobs = []; let nl = 0;
-  const minArea = Math.max(6, (PW * PH) / 8000);
+  const minArea = Math.max(6, N / 8000);
   for (let i = 0; i < N; i++) {
     if (!mask[i] || labels[i]) continue;
     nl++; let sp = 0; stack[sp++] = i; labels[i] = nl;
@@ -235,77 +319,154 @@ function detect() {
       if (y > 0 && mask[n = k - PW] && !labels[n]) { labels[n] = nl; stack[sp++] = n; }
       if (y < PH - 1 && mask[n = k + PW] && !labels[n]) { labels[n] = nl; stack[sp++] = n; }
     }
-    if (area >= minArea) blobs.push({ area, cx: sx / area, cy: sy / area, x0, x1, y0, y1, label: nl });
+    if (area < minArea) continue;
+    const bw = x1 - x0 + 1, bh = y1 - y0 + 1, fill = area / (bw * bh), ar = bw / bh;
+    if (fill < 0.35 || ar < 0.4 || ar > 2.5) continue;      // not round-ish
+    blobs.push({ area, cx: sx / area, cy: sy / area, r: Math.sqrt(area / Math.PI) });
   }
+  return blobs;
+}
 
-  // 3) pick the most ball-like blob, preferring one near the last position
-  const now = performance.now();
-  const tracking = now - lastSeen < 300 && samples.length;
-  const last = samples[samples.length - 1];
-  let best = null, bestScore = -1;
+// ======================= tracking =======================
+// Locked: only accept a blob near where the ball should be and of a plausible size.
+// Lost: only re-acquire something ball-sized, and only after seeing it 3 frames in a row.
+function pickBlob(blobs, t) {
+  if (T.state > 0) {
+    const dt = Math.min(Math.max(0, (t - T.t) / 1000), 0.5);
+    const px = T.x + T.vx * dt, py = T.y + T.vy * dt, r = Math.max(T.r, 2);
+    const gate = r * (2.5 + 40 * dt);                 // allow ~40 ball radii/s (a fast kick)
+    let best = null, bestCost = Infinity;
+    for (const b of blobs) {
+      const ratio = b.area / (Math.PI * r * r);
+      if (ratio < 0.12 || ratio > 4) continue;       // a foot can hide much of the ball, but it never grows 4x
+      const dist = Math.hypot(b.cx - px, b.cy - py);
+      if (dist > gate) continue;
+      const cost = dist / r + Math.abs(Math.log(ratio)) * 1.5;
+      if (cost < bestCost) { bestCost = cost; best = b; }
+    }
+    return best;
+  }
+  const relaxed = !rRef || T.t - rRefT > 4000 || t - rRefT > 4000;
+  let best = null;
   for (const b of blobs) {
-    const bw = b.x1 - b.x0 + 1, bh = b.y1 - b.y0 + 1;
-    const fill = b.area / (bw * bh), ar = bw / bh;
-    if (fill < 0.35 || ar < 0.4 || ar > 2.5) continue;   // not round-ish
-    let score = b.area;
-    if (tracking) {
-      const dist = Math.hypot(b.cx - last.x, b.cy - last.y);
-      score = b.area / (1 + (dist / (Math.max(rS, 3) * 6)) ** 2);
-    }
-    if (score > bestScore) { bestScore = score; best = b; }
+    if (!relaxed) { const q = b.r / rRef; if (q < 0.55 || q > 1.8) continue; }
+    if (!best || b.area > best.area) best = b;
   }
-  return { best, blobs, now };
+  return best;
 }
 
-// ---------- touch detection ----------
-// Least-squares velocity over all samples in [t0, t1] (px/s). Averaging over several
-// frames cancels out the frame-to-frame wobble of the blob centre.
-function fitVelocity(t0, t1) {
-  let n = 0, st = 0, sx = 0, sy = 0, stt = 0, stx = 0, sty = 0;
-  for (const s of samples) {
-    if (s.t < t0 || s.t > t1) continue;
-    const t = (s.t - t0) / 1000;
-    n++; st += t; sx += s.x; sy += s.y; stt += t * t; stx += t * s.x; sty += t * s.y;
-  }
-  if (n < 3) return null;
-  const den = n * stt - st * st;
-  if (den <= 1e-9) return null;
-  return [(n * stx - st * sx) / den, (n * sty - st * sy) / den];
-}
-
-// A touch = the ball's velocity changes sharply AND the ball is really moving
-// on at least one side of that moment (starting, stopping or redirecting it).
-// A still ball that just jitters fails the "really moving" test.
-function detectTouch(t) {
-  const W = 150;                       // ms of samples on each side of the pivot
-  const pivot = t - W;
-  let dv = 0;
-  const first = samples[0];
-  if (first && first.t <= pivot - W + 20) {
-    const before = fitVelocity(pivot - W, pivot), after = fitVelocity(pivot, t);
-    if (before && after) {
-      const r = Math.max(rS, 3);
-      const noise = 0.08 * PW;          // px/s that we treat as "not moving" (~25 px/s at 320 wide)
-      const sb = Math.hypot(before[0], before[1]), sa = Math.hypot(after[0], after[1]);
-      const moving = Math.max(sb, sa) > Math.max(noise, S.minSpeed * r);
-      dv = Math.hypot(after[0] - before[0], after[1] - before[1]) / r;   // ball radii per second
-      if (!moving) dv = Math.min(dv, S.thresh * 0.5);
-      if (dv < S.thresh * 0.6) armed = true;     // signal must fall back down before the next touch can count
-      if (armed && moving && dv > S.thresh && t - lastTouch > S.refractory) {
-        lastTouch = t; armed = false;
-        const p = samples.reduce((a, s) => Math.abs(s.t - pivot) < Math.abs(a.t - pivot) ? s : a);
-        registerTouch(p);
+function trackUpdate(blobs, t) {
+  const b = pickBlob(blobs, t);
+  if (b) {
+    if (T.state === 0) { T.state = 1; T.hits = 1; T.vx = T.vy = 0; T.r = b.r; }
+    else {
+      const dt = (t - T.t) / 1000;
+      if (dt > 0 && dt < 0.5) {
+        let nvx = (b.cx - T.x) / dt, nvy = (b.cy - T.y) / dt;
+        const lim = 60 * T.r, sp = Math.hypot(nvx, nvy);
+        if (sp > lim) { nvx *= lim / sp; nvy *= lim / sp; }
+        T.vx = T.vx * 0.4 + nvx * 0.6; T.vy = T.vy * 0.4 + nvy * 0.6;
       }
+      T.hits++;
+      T.r = T.r * 0.7 + b.r * 0.3;
+      if (T.state === 1 && T.hits >= 3) T.state = 2;
+    }
+    T.x = b.cx; T.y = b.cy; T.t = t; T.lastSeen = t;
+    if (T.state === 2) {
+      if (!rRef) rRef = b.r;
+      else { const q = b.r / rRef; if (q > 0.75 && q < 1.35) rRef = rRef * 0.95 + b.r * 0.05; }
+      rRefT = t;
+      detectorPush({ t, x: b.cx, y: b.cy });
+    }
+  } else {
+    if (T.state === 1) T.state = 0;                       // candidate didn't hold up
+    else if (T.state === 2 && t - T.lastSeen > 400) {     // locked ball gone for a while
+      T.state = 0; resetDetector();
     }
   }
-  dvHist[dvIdx] = dv; dvIdx = (dvIdx + 1) % dvHist.length;
+  return b;
 }
 
-function registerTouch(p) {
-  const t = performance.now();
-  if (!touches.length) sessionStart = t;
-  touches.push(t);
-  effects.push({ x: p.x, y: p.y, t });
+// ======================= touch detection =======================
+// Follows the ball's path. A touch is a TURN: after travelling, the ball moves at least
+// `minMove` radii in a direction at least `minAngle`° away from the way it was going.
+// Optionally also a START (ball at rest gets moved) and an abrupt STOP (foot trap).
+function resetDetector() { D.pts = []; D.S = null; D.F = null; D.still = false; }
+const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+
+function incomingDir(minLen) {
+  // direction the ball was travelling as it reached F, from a point >= minLen back along the path
+  const F = D.F, S0 = D.S;
+  let q = null;
+  for (let i = D.pts.length - 1; i >= 0; i--) {
+    const p = D.pts[i];
+    if (p.t > F.t) continue;
+    if (p.t < S0.t) break;
+    if (dist(p, F) >= minLen) { q = p; break; }
+  }
+  if (!q) q = S0;
+  const len = dist(q, F);
+  if (len < minLen * 0.5) return null;
+  return [(F.x - q.x) / len, (F.y - q.y) / len];
+}
+
+function detectorPush(p) {
+  const r = rRef || T.r || 5, delta = S.minMove * r;
+  const prev = D.pts[D.pts.length - 1];
+  D.pts.push(p); if (D.pts.length > 150) D.pts.shift();
+  if (prev && p.t - prev.t < 250) speedHist.push({ t: p.t, v: dist(p, prev) / ((p.t - prev.t) / 1000) / r });
+  if (!D.S) { D.S = D.F = p; return; }
+
+  // --- stillness: everything in the last ~250 ms within a small radius ---
+  let still = false;
+  const win = [];
+  for (let i = D.pts.length - 1; i >= 0 && p.t - D.pts[i].t <= 260; i--) win.push(D.pts[i]);
+  if (win.length >= 3 && p.t - win[win.length - 1].t >= 180) {
+    let mx = 0; for (const q of win) mx = Math.max(mx, dist(q, p));
+    still = mx < delta * 0.5;
+  }
+
+  if (D.still) {
+    if (dist(p, D.S) >= delta) {                         // left its resting spot
+      D.still = false;
+      let dep = D.S;                                     // last point still near the rest spot
+      for (let i = D.pts.length - 2; i >= 0; i--) { if (dist(D.pts[i], D.S) < delta * 0.5) { dep = D.pts[i]; break; } }
+      if (S.startStop) touch(dep, 'start');
+      D.S = dep; D.F = p;
+    }
+    return;
+  }
+  if (still) {                                           // just came to rest
+    D.still = true;
+    const arrive = win[win.length - 1];
+    // a STOP only if it was moving briskly just before (foot trap), not rolling to a halt
+    let before = null;
+    for (let i = D.pts.length - 1; i >= 0; i--) if (D.pts[i].t <= arrive.t - 150) { before = D.pts[i]; break; }
+    const brisk = before && dist(before, arrive) / ((arrive.t - before.t) / 1000) > 3 * r;
+    if (S.startStop && brisk && dist(D.S, arrive) >= delta) touch(arrive, 'stop');
+    D.S = arrive; D.F = p;
+    return;
+  }
+
+  // --- moving: look for a turn at F ---
+  const F = D.F;
+  const inc = incomingDir(delta);
+  if (!inc) { if (dist(D.S, p) > dist(D.S, F)) D.F = p; return; }
+  const ox = p.x - F.x, oy = p.y - F.y, olen = Math.hypot(ox, oy);
+  if (olen < 1e-6) return;
+  const cos = (ox * inc[0] + oy * inc[1]) / olen;
+  const ang = Math.acos(Math.max(-1, Math.min(1, cos))) * 180 / Math.PI;
+  if (ang <= S.minAngle) { if (cos > 0) D.F = p; return; }   // still heading the same way: extend
+  if (olen >= delta) { touch(F, 'turn'); D.S = F; D.F = p; } // turned, and far enough: a touch
+}
+
+function touch(p, kind) {
+  if (p.t - lastTouchT < S.refractory) return;
+  lastTouchT = p.t;
+  if (sessionStartT === null) sessionStartT = p.t;
+  touches.push(p.t);
+  effects.push({ x: p.x, y: p.y, t: lastFrameT });
+  if (LOG) LOG.touches.push([Math.round(p.t - (LOG.t0 ?? p.t)), +p.x.toFixed(1), +p.y.toFixed(1), kind]);
   $('count').textContent = touches.length;
   if (sound) beep();
 }
@@ -318,49 +479,65 @@ function beep() {
   o.connect(g).connect(audio.destination); o.start(); o.stop(audio.currentTime + 0.07);
 }
 
-// ---------- main loop ----------
-function loop() {
+// full = also forget the ball (new source); otherwise only the counts and log restart
+function resetAll(full = true) {
+  touches = []; effects = []; lastTouchT = -1e9; sessionStartT = null;
+  if (full) { speedHist = []; lastFrameT = -1; lastPresented = 0; T.state = 0; resetDetector(); }
+  $('count').textContent = 0;
+  newLog();
+}
+
+// ======================= main loop =======================
+function loop(now, meta) {
   if (!running) return;
-  if (video.readyState >= 2) {
-    if (video.videoWidth && (PW !== S.procW || PH !== Math.round(S.procW * video.videoHeight / video.videoWidth))) setupBuffers();
-    if (N) {
-      const t0 = performance.now();
-      const { best, now } = detect();
-      if (best) {
-        const r = Math.sqrt(best.area / Math.PI);
-        rS = rS ? rS * 0.85 + r * 0.15 : r;
-        if (now - lastSeen > 150) { samples = []; armed = true; }      // track was broken: start fresh
-        samples.push({ t: now, x: best.cx, y: best.cy });
-        if (samples.length > 40) samples.shift();
-        lastSeen = now;
-        detectTouch(now);
-      } else {
-        dvHist[dvIdx] = 0; dvIdx = (dvIdx + 1) % dvHist.length;
-      }
-      const dt = performance.now() - t0;
-      msAvg = msAvg ? msAvg * 0.9 + dt * 0.1 : dt;
-      render(best, now);
-      frames++;
-    }
-  }
+  try { frame(meta); } catch (e) { console.error(e); }
   schedule();
 }
-
 function schedule() {
   if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(loop);
-  else requestAnimationFrame(loop);
+  else requestAnimationFrame(() => loop(performance.now()));
 }
 
-// ---------- rendering ----------
+function frame(meta) {
+  if (video.readyState < 2 || !video.videoWidth) return;
+  if (PW !== S.procW || PH !== Math.round(S.procW * video.videoHeight / video.videoWidth)) setupBuffers();
+  if (!N) return;
+
+  // timestamps: video time for files (so playback speed doesn't matter), capture time for cameras
+  let t;
+  if (source === 'file') t = (meta?.mediaTime ?? video.currentTime) * 1000;
+  else t = (meta?.captureTime && Math.abs(meta.captureTime - performance.now()) < 1000) ? meta.captureTime : performance.now();
+  if (t <= lastFrameT) {
+    if (source === 'file' && t < lastFrameT - 500) resetAll();   // video looped / seeked back
+    else return;
+  }
+  lastFrameT = t;
+  if (LOG.t0 === null) LOG.t0 = t;
+
+  const t0 = performance.now();
+  const blobs = findBlobs();
+  const b = trackUpdate(blobs, t);
+  const ms = performance.now() - t0;
+  msAvg = msAvg ? msAvg * 0.9 + ms * 0.1 : ms;
+
+  const presented = meta?.presentedFrames ?? 0, skipped = lastPresented && presented ? presented - lastPresented - 1 : 0;
+  lastPresented = presented;
+  if (LOG.frames.length < 200000) LOG.frames.push([Math.round(t - LOG.t0), T.state, b ? +b.cx.toFixed(1) : null, b ? +b.cy.toFixed(1) : null,
+    b ? +b.r.toFixed(1) : null, blobs.length, +ms.toFixed(1), Math.max(0, skipped)]);
+
+  render(t);
+  frames++;
+}
+
+// ======================= rendering =======================
 function displayRect() {
   const W = innerWidth, H = innerHeight, vw = video.videoWidth, vh = video.videoHeight;
   const s = Math.min(W / vw, H / vh), dw = vw * s, dh = vh * s;
   return { ox: (W - dw) / 2, oy: (H - dh) / 2, dw, dh, k: dw / PW };
 }
 
-function render(best, now) {
-  const dpr = devicePixelRatio || 1;
-  const W = innerWidth, H = innerHeight;
+function render(t) {
+  const dpr = devicePixelRatio || 1, W = innerWidth, H = innerHeight;
   if (overlay.width !== Math.round(W * dpr) || overlay.height !== Math.round(H * dpr)) {
     overlay.width = Math.round(W * dpr); overlay.height = Math.round(H * dpr);
   }
@@ -379,65 +556,126 @@ function render(best, now) {
     octx.drawImage(maskCanvas, R.ox, R.oy, R.dw, R.dh);
   }
 
-  // trail
-  const recent = samples.filter(s => now - s.t < 600);
-  if (recent.length > 1) {
+  const locked = T.state === 2 && t - T.lastSeen < 200;
+  const recent = D.pts.filter(s => t - s.t < 700);
+  if (locked && recent.length > 1) {
     octx.lineWidth = 3; octx.lineCap = 'round';
     for (let i = 1; i < recent.length; i++) {
       octx.strokeStyle = `rgba(232,245,42,${i / recent.length})`;
       octx.beginPath(); octx.moveTo(X(recent[i - 1].x), Y(recent[i - 1].y)); octx.lineTo(X(recent[i].x), Y(recent[i].y)); octx.stroke();
     }
   }
-
-  // ball marker
-  if (best) {
+  if (locked) {
     octx.strokeStyle = '#3ddc84'; octx.lineWidth = 3;
-    octx.beginPath(); octx.arc(X(best.cx), Y(best.cy), Math.max(8, rS * R.k * 1.15), 0, Math.PI * 2); octx.stroke();
+    octx.beginPath(); octx.arc(X(T.x), Y(T.y), Math.max(8, T.r * R.k * 1.15), 0, Math.PI * 2); octx.stroke();
+  } else if (debug && T.state === 1) {
+    octx.strokeStyle = 'rgba(255,255,255,.6)'; octx.setLineDash([5, 5]); octx.lineWidth = 2;
+    octx.beginPath(); octx.arc(X(T.x), Y(T.y), Math.max(8, T.r * R.k * 1.15), 0, Math.PI * 2); octx.stroke(); octx.setLineDash([]);
+  }
+  if (debug && D.S && locked) {      // path anchor (last touch) = cyan, current far point = orange
+    octx.fillStyle = '#00e5ff'; octx.beginPath(); octx.arc(X(D.S.x), Y(D.S.y), 5, 0, 7); octx.fill();
+    octx.fillStyle = '#ff9100'; octx.beginPath(); octx.arc(X(D.F.x), Y(D.F.y), 5, 0, 7); octx.fill();
   }
 
-  // touch rings
-  effects = effects.filter(e => now - e.t < 450);
+  effects = effects.filter(e => t - e.t < 450 && t >= e.t);
   for (const e of effects) {
-    const p = (now - e.t) / 450;
+    const p = (t - e.t) / 450;
     octx.strokeStyle = `rgba(255,255,255,${1 - p})`; octx.lineWidth = 5;
-    octx.beginPath(); octx.arc(X(e.x), Y(e.y), Math.max(10, rS * R.k) * (1.3 + p * 1.6), 0, Math.PI * 2); octx.stroke();
+    octx.beginPath(); octx.arc(X(e.x), Y(e.y), Math.max(10, T.r * R.k) * (1.3 + p * 1.6), 0, Math.PI * 2); octx.stroke();
   }
 
   const st = $('status');
-  const ok = now - lastSeen < 200;
-  st.className = ok ? 'ok' : 'lost'; st.textContent = ok ? 'tracking' : 'searching';
+  st.className = locked ? 'ok' : 'lost'; st.textContent = locked ? 'tracking' : 'searching';
 
-  if ($('settings').classList.contains('show')) drawGraph();
+  while (speedHist.length && t - speedHist[0].t > 5000) speedHist.shift();
+  if ($('settings').classList.contains('show')) drawGraph(t);
 }
 
-function drawGraph() {
+function drawGraph(t) {
   const w = graph.clientWidth, h = graph.clientHeight, dpr = devicePixelRatio || 1;
   if (graph.width !== w * dpr) { graph.width = w * dpr; graph.height = h * dpr; }
   gctx.setTransform(dpr, 0, 0, dpr, 0, 0); gctx.clearRect(0, 0, w, h);
-  const max = Math.max(S.thresh * 2.5, 10), n = dvHist.length;
-  gctx.strokeStyle = '#fff'; gctx.lineWidth = 1.5; gctx.beginPath();
-  for (let i = 0; i < n; i++) {
-    const v = dvHist[(dvIdx + i) % n], x = i / (n - 1) * w, y = h - Math.min(v / max, 1) * h;
-    i ? gctx.lineTo(x, y) : gctx.moveTo(x, y);
-  }
+  const span = 5000, max = 25, X = tt => w - (t - tt) / span * w;
+  gctx.strokeStyle = '#e8f52a'; gctx.lineWidth = 1.5;
+  for (const tt of touches) { if (t - tt > span) continue; gctx.beginPath(); gctx.moveTo(X(tt), 0); gctx.lineTo(X(tt), h); gctx.stroke(); }
+  gctx.strokeStyle = '#fff'; gctx.beginPath();
+  speedHist.forEach((s, i) => { const x = X(s.t), y = h - Math.min(s.v / max, 1) * h; i ? gctx.lineTo(x, y) : gctx.moveTo(x, y); });
   gctx.stroke();
-  const ty = h - S.thresh / max * h;
-  gctx.strokeStyle = '#e8f52a'; gctx.setLineDash([4, 4]); gctx.beginPath(); gctx.moveTo(0, ty); gctx.lineTo(w, ty); gctx.stroke(); gctx.setLineDash([]);
 }
 
-// HUD stats, 4x per second
+const fmt = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 setInterval(() => {
   const now = performance.now();
-  const recent = touches.filter(t => now - t < 10000).length;
+  const recent = touches.filter(tt => lastFrameT - tt < 10000).length;
   $('rate').textContent = Math.round(recent * 6);
-  const secs = touches.length ? Math.floor((now - sessionStart) / 1000) : 0;
-  $('timer').textContent = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
+  $('timer').textContent = fmt(sessionStartT === null ? 0 : Math.max(0, lastFrameT - sessionStartT) / 1000);
   if (fpsT) $('fps').textContent = Math.round(frames * 1000 / (now - fpsT));
   frames = 0; fpsT = now;
   $('ms').textContent = msAvg ? msAvg.toFixed(1) : '–';
+  if (recorder) $('recTime').textContent = fmt((now - recStart) / 1000);
 }, 250);
 
-// ---------- calibration ----------
+// ======================= recording =======================
+let recorder = null, recChunks = [], recStart = 0, recMic = null, recBlob = null, recLog = null;
+
+async function startRec() {
+  if (!stream) { alertErr(new Error('Recording needs the live camera.')); return; }
+  const tracks = [...stream.getVideoTracks()];
+  if (S.recAudio && source === 'camera') {
+    try {
+      recMic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+      tracks.push(...recMic.getAudioTracks());
+    } catch (_) { recMic = null; }
+  }
+  const types = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4'];
+  const mimeType = types.find(m => window.MediaRecorder?.isTypeSupported?.(m)) || '';
+  recorder = new MediaRecorder(new MediaStream(tracks), { mimeType, videoBitsPerSecond: 2500000 });
+  recChunks = [];
+  recorder.ondataavailable = e => e.data.size && recChunks.push(e.data);
+  recorder.onstop = finishRec;
+  resetAll(false);                  // fresh count + log aligned with the video; keep tracking the ball
+  recorder.start(1000);
+  recStart = performance.now();
+  document.body.classList.add('recording'); $('btnRec').classList.add('on'); $('btnRec').textContent = '■ Stop';
+}
+
+function stopRec() { if (recorder && recorder.state !== 'inactive') recorder.stop(); }
+
+function finishRec() {
+  recBlob = new Blob(recChunks, { type: recorder.mimeType || 'video/webm' });
+  recLog = LOG; recLog.counted = touches.length; recLog.durationMs = performance.now() - recStart;
+  recLog.mimeType = recBlob.type; recLog.settings = { ...S };
+  recMic?.getTracks().forEach(t => t.stop()); recMic = null;
+  recorder = null;
+  document.body.classList.remove('recording'); $('btnRec').classList.remove('on'); $('btnRec').textContent = '● Rec';
+  $('sumText').textContent = `Counted ${recLog.counted} touches in ${fmt(recLog.durationMs / 1000)} · video ${(recBlob.size / 1e6).toFixed(1)} MB`;
+  $('sumActual').value = ''; $('sumNotes').value = ''; $('sumLinks').innerHTML = '';
+  $('summary').classList.add('show');
+  window.__bt.lastRecording = recBlob;
+}
+
+async function shareRec() {
+  recLog.actual = $('sumActual').value === '' ? null : +$('sumActual').value;
+  recLog.notes = $('sumNotes').value;
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
+  const ext = recBlob.type.includes('mp4') ? 'mp4' : 'webm';
+  const files = [
+    new File([recBlob], `dribble-${stamp}.${ext}`, { type: recBlob.type }),
+    new File([JSON.stringify(recLog)], `dribble-${stamp}.json`, { type: 'application/json' }),
+  ];
+  if (navigator.canShare?.({ files })) {
+    try { await navigator.share({ files, title: `Dribble session ${stamp}` }); return; }
+    catch (e) { if (e.name === 'AbortError') return; }
+  }
+  // fallback: plain downloads
+  $('sumLinks').innerHTML = '';
+  for (const f of files) {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; a.textContent = `⬇ ${f.name}`;
+    a.style.cssText = 'display:block;color:#e8f52a;margin-top:6px'; $('sumLinks').appendChild(a); a.click();
+  }
+}
+
+// ======================= calibration =======================
 overlay.addEventListener('pointerdown', e => {
   if (!calibrating || !lastImg) return;
   const R = displayRect();
@@ -457,80 +695,101 @@ overlay.addEventListener('pointerdown', e => {
   S.hueC = Math.round(med(hs)); S.hueTol = 16;
   S.sMin = +Math.max(0.2, med(ss) * 0.55).toFixed(2);
   S.vMin = +Math.max(0.15, med(vs) * 0.45).toFixed(2);
-  save(); syncSliders();
+  save(); syncUI();
   setCalibrating(false);
-  samples = [];
+  T.state = 0; rRef = 0; resetDetector();
 });
-
 function setCalibrating(on) {
   calibrating = on; document.body.classList.toggle('calibrating', on); $('btnCal').classList.toggle('on', on);
 }
 
-// ---------- settings UI ----------
-const SLIDERS = ['thresh', 'minSpeed', 'refractory', 'hueC', 'hueTol', 'sMin', 'vMin', 'procW'];
-function syncSliders() {
-  for (const k of SLIDERS) { $('s_' + k).value = S[k]; $('o_' + k).textContent = S[k]; }
+// ======================= settings UI =======================
+for (const [box, list] of Object.entries(SLIDERS)) {
+  for (const [k, label, min, max, step] of list) {
+    $(box).insertAdjacentHTML('beforeend',
+      `<label>${label} <output id="o_${k}"></output></label><input id="s_${k}" type="range" min="${min}" max="${max}" step="${step}">`);
+    $('s_' + k).addEventListener('input', e => { S[k] = +e.target.value; $('o_' + k).textContent = S[k]; save(); });
+  }
 }
-for (const k of SLIDERS) {
-  $('s_' + k).addEventListener('input', e => { S[k] = +e.target.value; $('o_' + k).textContent = S[k]; save(); });
+for (const k of ['startStop', 'recAudio']) $('c_' + k).addEventListener('change', e => { S[k] = e.target.checked; save(); });
+function syncUI() {
+  for (const list of Object.values(SLIDERS)) for (const [k] of list) { $('s_' + k).value = S[k]; $('o_' + k).textContent = S[k]; }
+  $('c_startStop').checked = S.startStop; $('c_recAudio').checked = S.recAudio; $('camRes').value = S.camRes;
 }
-syncSliders();
+syncUI();
 
-$('btnDefaults').onclick = () => { Object.assign(S, DEFAULTS); save(); syncSliders(); };
-$('camRes').value = S.camRes;
-$('camRes').onchange = async e => { S.camRes = +e.target.value; save(); try { await startCamera(); } catch (err) { alertErr(err); } };
+$('camRes').onchange = async e => { S.camRes = +e.target.value; save(); if (source !== 'file') try { await startCamera(); } catch (err) { alertErr(err); } };
+$('btnDefaults').onclick = () => { Object.assign(S, DEFAULTS); save(); syncUI(); };
 $('btnSettings').onclick = e => { $('settings').classList.toggle('show'); e.target.classList.toggle('on'); };
 $('btnDebug').onclick = e => { debug = !debug; e.target.classList.toggle('on', debug); };
 $('btnSound').onclick = e => { sound = !sound; e.target.classList.toggle('on', sound); };
 $('btnCal').onclick = () => setCalibrating(!calibrating);
-$('btnReset').onclick = () => { touches = []; effects = []; $('count').textContent = 0; sessionStart = 0; };
+$('btnReset').onclick = () => { resetAll(source === 'file'); if (source === 'file') { video.currentTime = 0; video.play(); } };
+$('btnRec').onclick = () => recorder ? stopRec() : startRec();
+$('btnShare').onclick = shareRec;
+$('btnSumClose').onclick = () => $('summary').classList.remove('show');
 $('btnFlip').onclick = async () => {
   facing = facing === 'environment' ? 'user' : 'environment';
   try { await startCamera(); } catch (err) { alertErr(err); }
 };
+$('btnOpen').onclick = () => $('fileIn').click();
+$('fileIn').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try { await openVideo(URL.createObjectURL(f)); if (!running) { running = true; schedule(); } } catch (err) { alertErr(err); }
+};
+video.addEventListener('ended', () => { if (LOG) { LOG.counted = touches.length; LOG.ended = true; } });
 
 function alertErr(err) { $('start').style.display = 'flex'; $('err').textContent = err.message || String(err); }
 
 $('btnStart').onclick = async () => {
   try {
     audio = new (window.AudioContext || window.webkitAudioContext)();
-    await startCamera();
+    if (params.get('src')) await openVideo(params.get('src'));
+    else await startCamera();
     $('start').style.display = 'none';
     try { await navigator.wakeLock?.request('screen'); } catch (_) {}
     if (!running) { running = true; schedule(); }
   } catch (err) { alertErr(err); }
 };
 
-// ---------- demo mode (?demo): synthetic ball, for testing without a camera ----------
+// ======================= demo mode (?demo[=radius]&fps=N) =======================
+// Synthetic ball for testing without a camera: rolls back and forth (a touch at each end),
+// and every few seconds gets stopped mid-roll, rests, then gets kicked again.
 function makeDemoStream() {
-  const DFPS = +params.get('fps') || 60;
+  const DFPS = +params.get('fps') || 60, DR = +params.get('demo') || 28;
+  const AMP = +params.get('amp') || 240, SPD = +params.get('speed') || 320, LO = 320 - AMP / 2, HI = 320 + AMP / 2;
+  const REST = params.get('rest') !== '0';
   const c = document.createElement('canvas'); c.width = 640; c.height = 480;
   const x = c.getContext('2d');
-  let bx = 220, by = 330, vx = 320, vy = 0, last = performance.now();
+  let bx = LO + 20, by = 330, vx = SPD, vy = 0, last = performance.now();
   let restUntil = 0, nextRest = performance.now() + 3000, saved = null;
-  window.__demoTouches = 0;
+  window.__demoTouches = 0; window.__demoEv = [];
+  const hit = now => { window.__demoTouches++; window.__demoEv.push(Math.round(now)); };
   setInterval(() => {
     const now = performance.now(), dt = Math.min((now - last) / 1000, 0.05); last = now;
-    // every few seconds the "foot" stops the ball (a touch), it sits still for 2s, then gets kicked again (a touch)
-    if (!restUntil && now > nextRest && Math.abs(bx - 320) < 15) { restUntil = now + 2000; saved = [vx, vy]; vx = vy = 0; window.__demoTouches++; (window.__demoEv ||= []).push([Math.round(now), 'X']); }
-    if (restUntil && now > restUntil) { restUntil = 0; nextRest = now + 3000; [vx, vy] = saved; window.__demoTouches++; (window.__demoEv ||= []).push([Math.round(now), 'X']); }
+    if (REST && !restUntil && now > nextRest && Math.abs(bx - 320) < 15) { restUntil = now + 2000; saved = [vx, vy]; vx = vy = 0; hit(now); }
+    if (restUntil && now > restUntil) { restUntil = 0; nextRest = now + 3000; [vx, vy] = saved; hit(now); }
     bx += vx * dt; by += vy * dt;
-    if (bx > 440) { bx = 440; vx = -Math.abs(vx); vy = (Math.random() - 0.5) * 120; window.__demoTouches++; (window.__demoEv ||= []).push([Math.round(now), 'X']); }
-    if (bx < 200) { bx = 200; vx = Math.abs(vx); vy = (Math.random() - 0.5) * 120; window.__demoTouches++; (window.__demoEv ||= []).push([Math.round(now), 'X']); }
+    if (bx > HI) { bx = HI; vx = -Math.abs(vx); vy = (Math.random() - 0.5) * 120; hit(now); }
+    if (bx < LO) { bx = LO; vx = Math.abs(vx); vy = (Math.random() - 0.5) * 120; hit(now); }
     by = Math.max(280, Math.min(380, by));
     x.fillStyle = '#2f6b2f'; x.fillRect(0, 0, 640, 480);
     x.fillStyle = '#2a612a'; for (let i = 0; i < 640; i += 80) x.fillRect(i, 0, 40, 480);
-    x.fillStyle = '#ddd'; x.fillRect(150, 390, 70, 30); x.fillRect(420, 390, 70, 30); // "shoes"
-    x.fillStyle = '#e4ef1c'; x.beginPath(); x.moveTo(40, 80); x.lineTo(52, 50); x.lineTo(64, 80); x.fill(); // small cone (distractor)
-    const DR = +params.get('demo') || 28;
+    x.fillStyle = '#e4ef1c'; x.beginPath(); x.moveTo(40, 80); x.lineTo(52, 50); x.lineTo(64, 80); x.fill();
+    const jx = (Math.random() - 0.5) * 3, jy = (Math.random() - 0.5) * 3;
     const g = x.createRadialGradient(bx - DR * 0.3, by - DR * 0.3, 2, bx, by, DR);
     g.addColorStop(0, '#f6ff5a'); g.addColorStop(1, '#c8d400');
-    const jx = (Math.random() - 0.5) * 3, jy = (Math.random() - 0.5) * 3;   // simulated camera wobble
     x.fillStyle = g; x.beginPath(); x.arc(bx + jx, by + jy, DR + (Math.random() - 0.5) * 2, 0, Math.PI * 2); x.fill();
+    // 'shoes' drawn on top, covering the side of the ball at each turn like a real foot would
+    x.fillStyle = '#ddd'; x.fillRect(LO - DR - 60, 280, 60 + DR * 0.8, 110); x.fillRect(HI + DR * 0.2, 280, 60 + DR * 0.8, 110);
   }, 1000 / DFPS);
   return c.captureStream(DFPS);
 }
-window.__bt = { get touches() { return touches.length; }, get times() { return touches.map(Math.round); }, S };
+
+window.__bt = {
+  get touches() { return touches.length; }, get times() { return touches.map(Math.round); },
+  get log() { return LOG; }, S, openVideo, startRec, stopRec, resetAll,
+};
 })();
 </script>
 </body>
