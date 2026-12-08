@@ -87,6 +87,8 @@
 <div id="settings" class="panel">
   <label>Touch sensitivity threshold <output id="o_thresh"></output></label>
   <input id="s_thresh" type="range" min="1.5" max="20" step="0.5">
+  <label>Min ball speed to count (radii/s) <output id="o_minSpeed"></output></label>
+  <input id="s_minSpeed" type="range" min="0.5" max="8" step="0.5">
   <label>Min time between touches (ms) <output id="o_refractory"></output></label>
   <input id="s_refractory" type="range" min="60" max="400" step="10">
   <label>Hue center <output id="o_hueC"></output></label>
@@ -99,6 +101,13 @@
   <input id="s_vMin" type="range" min="0.1" max="0.9" step="0.01">
   <label>Processing width (px) <output id="o_procW"></output></label>
   <input id="s_procW" type="range" min="160" max="480" step="32">
+  <label>Camera resolution</label>
+  <select id="camRes" style="width:100%;padding:8px;border-radius:8px;font-size:14px">
+    <option value="480">Low (640×480) – fastest</option>
+    <option value="720">Medium (1280×720)</option>
+    <option value="1080">High (1920×1080)</option>
+  </select>
+  <div id="camInfo" class="hint"></div>
   <canvas id="graph"></canvas>
   <div class="hint">Graph: velocity change (white) vs. threshold (yellow). Each spike above the line counts as a touch. If you get false touches, raise the threshold; if it misses touches, lower it.</div>
   <button id="btnDefaults" style="margin-top:10px;width:100%">Restore defaults</button>
@@ -116,9 +125,9 @@
 'use strict';
 
 // ---------- settings ----------
-const DEFAULTS = { thresh: 5, refractory: 150, hueC: 62, hueTol: 20, sMin: 0.45, vMin: 0.35, procW: 320 };
-const S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('bt.settings') || '{}'));
-const save = () => localStorage.setItem('bt.settings', JSON.stringify(S));
+const DEFAULTS = { thresh: 6, minSpeed: 2.5, refractory: 150, hueC: 62, hueTol: 20, sMin: 0.45, vMin: 0.35, procW: 320, camRes: 480 };
+const S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('bt.settings.v2') || '{}'));
+const save = () => localStorage.setItem('bt.settings.v2', JSON.stringify(S));
 
 const $ = id => document.getElementById(id);
 const video = $('video'), overlay = $('overlay'), octx = overlay.getContext('2d');
@@ -136,7 +145,7 @@ const maskCanvas = document.createElement('canvas'), mctx = maskCanvas.getContex
 
 let samples = [];              // {t, x, y} in processing coords
 let rS = 0;                    // smoothed ball radius (proc px)
-let lastSeen = -1e9, lastTouch = -1e9;
+let lastSeen = -1e9, lastTouch = -1e9, armed = true;
 let touches = [], sessionStart = 0;
 let effects = [];              // touch ring animations
 const dvHist = new Float32Array(200); let dvIdx = 0;
@@ -152,11 +161,24 @@ async function startCamera() {
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('Camera not available. This page must be opened over HTTPS.');
     stream = await navigator.mediaDevices.getUserMedia({
       audio: false,
-      video: { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 } }
+      video: { facingMode: { ideal: facing }, ...RES[S.camRes], frameRate: { ideal: 60 } }
     });
   }
   video.srcObject = stream;
   await video.play();
+  showCamInfo();
+}
+const RES = {
+  480: { width: { ideal: 640 }, height: { ideal: 480 } },
+  720: { width: { ideal: 1280 }, height: { ideal: 720 } },
+  1080: { width: { ideal: 1920 }, height: { ideal: 1080 } },
+};
+function showCamInfo() {
+  const tr = stream?.getVideoTracks?.()[0];
+  const st = tr?.getSettings?.() || {};
+  $('camInfo').textContent = `Camera: ${st.width || video.videoWidth}×${st.height || video.videoHeight}` +
+    (st.frameRate ? ` @ ${Math.round(st.frameRate)} fps max` : '') +
+    '. If fps is low but ms/frame is small, the camera is the limit (usually dim lighting).';
 }
 
 function setupBuffers() {
@@ -236,23 +258,43 @@ function detect() {
 }
 
 // ---------- touch detection ----------
-function velocity(a, b) {
-  const dt = (samples[b].t - samples[a].t) / 1000;
-  return [(samples[b].x - samples[a].x) / dt, (samples[b].y - samples[a].y) / dt];
+// Least-squares velocity over all samples in [t0, t1] (px/s). Averaging over several
+// frames cancels out the frame-to-frame wobble of the blob centre.
+function fitVelocity(t0, t1) {
+  let n = 0, st = 0, sx = 0, sy = 0, stt = 0, stx = 0, sty = 0;
+  for (const s of samples) {
+    if (s.t < t0 || s.t > t1) continue;
+    const t = (s.t - t0) / 1000;
+    n++; st += t; sx += s.x; sy += s.y; stt += t * t; stx += t * s.x; sty += t * s.y;
+  }
+  if (n < 3) return null;
+  const den = n * stt - st * st;
+  if (den <= 1e-9) return null;
+  return [(n * stx - st * sx) / den, (n * sty - st * sy) / den];
 }
 
+// A touch = the ball's velocity changes sharply AND the ball is really moving
+// on at least one side of that moment (starting, stopping or redirecting it).
+// A still ball that just jitters fails the "really moving" test.
 function detectTouch(t) {
-  const n = samples.length;
+  const W = 150;                       // ms of samples on each side of the pivot
+  const pivot = t - W;
   let dv = 0;
-  if (n >= 7) {
-    let continuous = true;
-    for (let i = n - 7; i < n - 1; i++) if (samples[i + 1].t - samples[i].t > 120) { continuous = false; break; }
-    if (continuous) {
-      const v1 = velocity(n - 3, n - 1), v0 = velocity(n - 7, n - 5);
-      dv = Math.hypot(v1[0] - v0[0], v1[1] - v0[1]) / Math.max(rS, 2); // ball radii per second
-      if (dv > S.thresh && t - lastTouch > S.refractory) {
-        lastTouch = t;
-        registerTouch(samples[n - 1]);
+  const first = samples[0];
+  if (first && first.t <= pivot - W + 20) {
+    const before = fitVelocity(pivot - W, pivot), after = fitVelocity(pivot, t);
+    if (before && after) {
+      const r = Math.max(rS, 3);
+      const noise = 0.08 * PW;          // px/s that we treat as "not moving" (~25 px/s at 320 wide)
+      const sb = Math.hypot(before[0], before[1]), sa = Math.hypot(after[0], after[1]);
+      const moving = Math.max(sb, sa) > Math.max(noise, S.minSpeed * r);
+      dv = Math.hypot(after[0] - before[0], after[1] - before[1]) / r;   // ball radii per second
+      if (!moving) dv = Math.min(dv, S.thresh * 0.5);
+      if (dv < S.thresh * 0.6) armed = true;     // signal must fall back down before the next touch can count
+      if (armed && moving && dv > S.thresh && t - lastTouch > S.refractory) {
+        lastTouch = t; armed = false;
+        const p = samples.reduce((a, s) => Math.abs(s.t - pivot) < Math.abs(a.t - pivot) ? s : a);
+        registerTouch(p);
       }
     }
   }
@@ -287,7 +329,7 @@ function loop() {
       if (best) {
         const r = Math.sqrt(best.area / Math.PI);
         rS = rS ? rS * 0.85 + r * 0.15 : r;
-        if (now - lastSeen > 150) samples = [];      // track was broken: start fresh
+        if (now - lastSeen > 150) { samples = []; armed = true; }      // track was broken: start fresh
         samples.push({ t: now, x: best.cx, y: best.cy });
         if (samples.length > 40) samples.shift();
         lastSeen = now;
@@ -425,7 +467,7 @@ function setCalibrating(on) {
 }
 
 // ---------- settings UI ----------
-const SLIDERS = ['thresh', 'refractory', 'hueC', 'hueTol', 'sMin', 'vMin', 'procW'];
+const SLIDERS = ['thresh', 'minSpeed', 'refractory', 'hueC', 'hueTol', 'sMin', 'vMin', 'procW'];
 function syncSliders() {
   for (const k of SLIDERS) { $('s_' + k).value = S[k]; $('o_' + k).textContent = S[k]; }
 }
@@ -435,6 +477,8 @@ for (const k of SLIDERS) {
 syncSliders();
 
 $('btnDefaults').onclick = () => { Object.assign(S, DEFAULTS); save(); syncSliders(); };
+$('camRes').value = S.camRes;
+$('camRes').onchange = async e => { S.camRes = +e.target.value; save(); try { await startCamera(); } catch (err) { alertErr(err); } };
 $('btnSettings').onclick = e => { $('settings').classList.toggle('show'); e.target.classList.toggle('on'); };
 $('btnDebug').onclick = e => { debug = !debug; e.target.classList.toggle('on', debug); };
 $('btnSound').onclick = e => { sound = !sound; e.target.classList.toggle('on', sound); };
@@ -459,27 +503,34 @@ $('btnStart').onclick = async () => {
 
 // ---------- demo mode (?demo): synthetic ball, for testing without a camera ----------
 function makeDemoStream() {
+  const DFPS = +params.get('fps') || 60;
   const c = document.createElement('canvas'); c.width = 640; c.height = 480;
   const x = c.getContext('2d');
   let bx = 220, by = 330, vx = 320, vy = 0, last = performance.now();
+  let restUntil = 0, nextRest = performance.now() + 3000, saved = null;
   window.__demoTouches = 0;
   setInterval(() => {
     const now = performance.now(), dt = Math.min((now - last) / 1000, 0.05); last = now;
+    // every few seconds the "foot" stops the ball (a touch), it sits still for 2s, then gets kicked again (a touch)
+    if (!restUntil && now > nextRest && Math.abs(bx - 320) < 15) { restUntil = now + 2000; saved = [vx, vy]; vx = vy = 0; window.__demoTouches++; (window.__demoEv ||= []).push([Math.round(now), 'X']); }
+    if (restUntil && now > restUntil) { restUntil = 0; nextRest = now + 3000; [vx, vy] = saved; window.__demoTouches++; (window.__demoEv ||= []).push([Math.round(now), 'X']); }
     bx += vx * dt; by += vy * dt;
-    if (bx > 440) { bx = 440; vx = -Math.abs(vx); vy = (Math.random() - 0.5) * 120; window.__demoTouches++; }
-    if (bx < 200) { bx = 200; vx = Math.abs(vx); vy = (Math.random() - 0.5) * 120; window.__demoTouches++; }
+    if (bx > 440) { bx = 440; vx = -Math.abs(vx); vy = (Math.random() - 0.5) * 120; window.__demoTouches++; (window.__demoEv ||= []).push([Math.round(now), 'X']); }
+    if (bx < 200) { bx = 200; vx = Math.abs(vx); vy = (Math.random() - 0.5) * 120; window.__demoTouches++; (window.__demoEv ||= []).push([Math.round(now), 'X']); }
     by = Math.max(280, Math.min(380, by));
     x.fillStyle = '#2f6b2f'; x.fillRect(0, 0, 640, 480);
     x.fillStyle = '#2a612a'; for (let i = 0; i < 640; i += 80) x.fillRect(i, 0, 40, 480);
     x.fillStyle = '#ddd'; x.fillRect(150, 390, 70, 30); x.fillRect(420, 390, 70, 30); // "shoes"
     x.fillStyle = '#e4ef1c'; x.beginPath(); x.moveTo(40, 80); x.lineTo(52, 50); x.lineTo(64, 80); x.fill(); // small cone (distractor)
-    const g = x.createRadialGradient(bx - 8, by - 8, 4, bx, by, 28);
+    const DR = +params.get('demo') || 28;
+    const g = x.createRadialGradient(bx - DR * 0.3, by - DR * 0.3, 2, bx, by, DR);
     g.addColorStop(0, '#f6ff5a'); g.addColorStop(1, '#c8d400');
-    x.fillStyle = g; x.beginPath(); x.arc(bx, by, 28, 0, Math.PI * 2); x.fill();
-  }, 1000 / 60);
-  return c.captureStream(60);
+    const jx = (Math.random() - 0.5) * 3, jy = (Math.random() - 0.5) * 3;   // simulated camera wobble
+    x.fillStyle = g; x.beginPath(); x.arc(bx + jx, by + jy, DR + (Math.random() - 0.5) * 2, 0, Math.PI * 2); x.fill();
+  }, 1000 / DFPS);
+  return c.captureStream(DFPS);
 }
-window.__bt = { get touches() { return touches.length; }, S };
+window.__bt = { get touches() { return touches.length; }, get times() { return touches.map(Math.round); }, S };
 })();
 </script>
 </body>
